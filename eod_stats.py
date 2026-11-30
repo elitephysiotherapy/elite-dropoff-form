@@ -354,6 +354,8 @@ def pilates_counts(this_mon, next_mon):
     for d, cat, booked in events:
         if this_mon <= d < next_mon:
             counts[(cat, "this")] = counts.get((cat, "this"), 0) + booked
+            # Number of classes running this week -> sets the fill target.
+            counts[(cat, "classes")] = counts.get((cat, "classes"), 0) + 1
 
     # Manual corrections (normally all 0).
     for cat, adj in config.EOD_PILATES_ADJUSTMENTS.items():
@@ -464,6 +466,13 @@ def build_report(now, this_mon, next_mon, appt, resched, cdnr, react,
                  bk_sunday=None):
     """Build the monospace stats table."""
     targets = config.eod_targets(now.date())
+    # Pilates targets = fill target (80%) x class capacity x classes on the
+    # timetable this week, rounded up. Falls back to the fixed config value if
+    # TeamUp couldn't be read.
+    if pilates:
+        for cat, cap in config.PILATES_CLASS_CAPACITY.items():
+            n_classes = pilates.get((cat, "classes"), 0)
+            targets[cat] = -(-n_classes * cap * config.PILATES_FILL_TARGET_PCT // 100)
 
     def cell(d, key):
         return "?" if d is None else _n(d.get(key, 0))

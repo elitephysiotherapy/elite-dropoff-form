@@ -996,6 +996,16 @@ REACTIVATION_TARGET_FRACTION = 0.40
 # patient never attended (IACNA = cancelled IA, IADNA = did-not-attend IA).
 REACTIVATION_TARGET_EXCLUDE = {"iacna", "iadna"}
 
+# Pilates targets (Martin 2026-11-30): classes at least 80% full. The EOD
+# target for each row = 80% x capacity x number of classes on the TeamUp
+# timetable that week (rounded up), so it moves with the timetable.
+PILATES_FILL_TARGET_PCT = 80
+PILATES_CLASS_CAPACITY = {
+    "pilates_reformer_cookstown": 10,
+    "pilates_matwork_cookstown": 12,
+    "pilates_matwork_maghera": 12,
+}
+
 # Manual Pilates corrections added to the "this week" count (normally 0).
 # The Bookwhen-era +4 Cookstown Matwork fix ended with the move to TeamUp.
 EOD_PILATES_ADJUSTMENTS = {
