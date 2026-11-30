@@ -10,7 +10,7 @@ Sources:
   Cliniko                  Total Appts, IA counts, Reschedules, CDNR
   Drop-off master sheet    Reactivations (a drop-off patient rebooked today)
   Bookings sheet Leads tab Leads not booked
-  Bookwhen iCal feed       Pilates class numbers
+  TeamUp API               Pilates class numbers
 
 Time windows:
   This week / Next week    Mon-Sun, current and next
@@ -273,86 +273,89 @@ def previous_week_dropoff_count(this_mon):
 
 
 # ===========================================================================
-# Bookwhen — Pilates class numbers from the iCal feed
+# TeamUp — Pilates class numbers (Pilates moved from Bookwhen to TeamUp 9 Oct 2026)
 # ===========================================================================
 
-def _unfold_ical(text):
-    """Undo RFC-5545 line folding (continuation lines start with space/tab)."""
-    lines = []
-    for raw in text.splitlines():
-        if raw[:1] in (" ", "\t") and lines:
-            lines[-1] += raw[1:]
-        else:
-            lines.append(raw)
-    return lines
+TEAMUP_API = "https://goteamup.com/api/v2"
 
 
-def _ical_date(value):
-    digits = re.sub(r"[^0-9]", "", value)[:8]
-    if len(digits) == 8:
-        return date(int(digits[:4]), int(digits[4:6]), int(digits[6:8]))
-    return None
+def _teamup_token():
+    """Read-only TeamUp M2M token: env var on Render, else the TeamUp -> Cliniko
+    bot's .env on the Mac (one copy of the secret)."""
+    tok = os.environ.get("TEAMUP_M2M_TOKEN")
+    if not tok:
+        env = os.path.expanduser("~/teamup-cliniko/.env")
+        if os.path.exists(env):
+            for line in open(env):
+                if line.startswith("TEAMUP_M2M_TOKEN="):
+                    tok = line.split("=", 1)[1]
+    return (tok or "").strip()
 
 
-def _pilates_category(summary):
-    s = summary.lower()
-    if "reformer" in s and "cookstown" in s:
+def _teamup_events():
+    """Every TeamUp class event (all pages). Raises on failure."""
+    tok = _teamup_token()
+    if not tok:
+        raise RuntimeError("TEAMUP_M2M_TOKEN not set")
+    headers = {"Authorization": f"Bearer {tok}", "Accept": "application/json"}
+    out, page = [], 1
+    while True:
+        r = requests.get(f"{TEAMUP_API}/events",
+                         params={"page_size": 100, "page": page},
+                         headers=headers, timeout=60)
+        r.raise_for_status()
+        d = r.json()
+        out += d["results"]
+        if len(out) >= d["count"] or not d["results"]:
+            return out
+        page += 1
+
+
+def _pilates_category(name, venue):
+    """Map a TeamUp class (event name + studio) to an EOD Pilates row."""
+    n, v = (name or "").lower(), (venue or "").lower()
+    if "reformer" in n and "cookstown" in v:
         return "pilates_reformer_cookstown"
-    if "matwork" in s and "cookstown" in s:
+    if "matwork" in n and "cookstown" in v:
         return "pilates_matwork_cookstown"
-    if "matwork" in s and "maghera" in s:
+    if "matwork" in n and "maghera" in v:
         return "pilates_matwork_maghera"
     return None
 
 
 def pilates_counts(this_mon, next_mon):
     """Booked attendees per Pilates category, for this week and the next week
-    that actually has classes.
+    that actually has classes (TeamUp).
 
-    Pilates is published in monthly blocks, so the literal next week is often
-    empty — the report's Pilates 'next' column therefore shows the next week
-    with classes (e.g. W/C 1 Jun while W/C 25 May is empty), matching how the
-    admin team report it by hand.
-
-    Reads ONLY the [booked/capacity] count in each event title — the attendee
-    list in the event description is never touched.
+    Booked = TeamUp's attending_count for each ACTIVE class (cancelled classes
+    and the waiting list are not counted — same rule as the old Bookwhen feed).
+    Aggregate counts only; no customer data is read.
 
     Returns (counts, pilates_next_monday) or (None, None) on fetch failure.
     """
     try:
-        resp = requests.get(config.BOOKWHEN_ICAL_URL, timeout=30)
-        resp.raise_for_status()
+        raw = _teamup_events()
     except Exception as e:
-        print(f"  WARN Bookwhen feed fetch failed: {e}")
+        print(f"  WARN TeamUp fetch failed: {e}")
         return None, None
 
     events = []   # (date, category, booked)
-    event = None
-    for line in _unfold_ical(resp.text):
-        if line == "BEGIN:VEVENT":
-            event = {}
-        elif line == "END:VEVENT":
-            if event:
-                d = _ical_date(event.get("DTSTART", ""))
-                summary = event.get("SUMMARY", "")
-                cat = _pilates_category(summary)
-                # Booked count = the FIRST number in the title's
-                # [booked/capacity] tag. Bookwhen writes "+N" for waiting-list
-                # entries (e.g. [12+1/12]) — the waiting list is NOT counted.
-                m = re.search(r"\[\s*(\d+)[^/\]]*/", summary)
-                if d and cat and m:
-                    events.append((d, cat, int(m.group(1))))
-            event = None
-        elif event is not None and ":" in line:
-            key, val = line.split(":", 1)
-            event[key.split(";")[0]] = val
+    for e in raw:
+        if e.get("status") != "active":
+            continue
+        cat = _pilates_category(e.get("name"),
+                                config.TEAMUP_VENUES.get(e.get("venue"), ""))
+        if not cat:
+            continue
+        d = datetime.fromisoformat(e["starts_at"].replace("Z", "+00:00")).astimezone(LONDON).date()
+        events.append((d, cat, int(e.get("attending_count") or 0)))
 
     counts = {}
     for d, cat, booked in events:
         if this_mon <= d < next_mon:
             counts[(cat, "this")] = counts.get((cat, "this"), 0) + booked
 
-    # Manual corrections for known Bookwhen under-counts (this block only).
+    # Manual corrections (normally all 0).
     for cat, adj in config.EOD_PILATES_ADJUSTMENTS.items():
         if adj:
             counts[(cat, "this")] = counts.get((cat, "this"), 0) + adj
@@ -676,7 +679,7 @@ def main():
     print("  New bookings this week…")
     new_bookings = new_bookings_this_week(bk_sunday, bk_end)
 
-    print("  Pilates (Bookwhen)…")
+    print("  Pilates (TeamUp)…")
     pilates, pilates_next_mon = pilates_counts(this_mon, next_mon)
 
     header, sub, table = build_report(

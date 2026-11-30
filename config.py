@@ -937,10 +937,13 @@ THIRTY_DAY_SUPPRESSED_TYPE_IDS = INJECTION_TYPE_IDS
 # times a day (see EOD_REPORT_TIMES) for the end-of-shift handover email.
 # All figures are aggregate counts — no patient data, no AI.
 
-# Bookwhen private iCal feed — Pilates class bookings. No API key needed: each
-# class event's title carries a [booked/capacity] count.
-BOOKWHEN_ICAL_URL = ("https://feeds.bookwhen.com/ical/bcfxa253kavk/"
-                     "12mt81u2cm5oflmppthrkiy0spj1/private.ics")
+# TeamUp studios (venue id -> name) for the EOD Pilates rows. Pilates moved
+# from Bookwhen to TeamUp 9 Oct 2026; counts come from the TeamUp API
+# (read-only token TEAMUP_M2M_TOKEN). Add a new studio here if one opens.
+TEAMUP_VENUES = {
+    67875: "Cookstown Studio",
+    67874: "Maghera Studio",
+}
 
 # Slack channel the EOD report posts to (the bot must be invited to it).
 EOD_SLACK_CHANNEL = "#eod-claude"
@@ -993,11 +996,10 @@ REACTIVATION_TARGET_FRACTION = 0.40
 # patient never attended (IACNA = cancelled IA, IADNA = did-not-attend IA).
 REACTIVATION_TARGET_EXCLUDE = {"iacna", "iadna"}
 
-# Manual Pilates corrections added to the "this week" Bookwhen count. A
-# booking-sheet error in the CURRENT block means Bookwhen under-counts
-# Cookstown Matwork by 4 — set this back to 0 once the block ends.
+# Manual Pilates corrections added to the "this week" count (normally 0).
+# The Bookwhen-era +4 Cookstown Matwork fix ended with the move to TeamUp.
 EOD_PILATES_ADJUSTMENTS = {
-    "pilates_matwork_cookstown": 4,
+    "pilates_matwork_cookstown": 0,
 }
 
 # IA appointment types counted as "expected IAs" in the report.
