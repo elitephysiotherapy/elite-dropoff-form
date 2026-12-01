@@ -267,6 +267,88 @@ def fetch_meta_spend(since):
     return out
 
 
+AD_EXTRA_HDR = ["Status", "Status detail", "Daily budget £", "Targeting (audience + location)"]
+_CLINIC_COORDS = {"Cookstown": (54.6453, -6.7437), "Maghera": (54.8446, -6.6720),
+                  "Omagh": (54.5978, -7.3000), "Magherafelt": (54.7553, -6.6076)}
+
+
+def _near_clinic(lat, lon):
+    import math
+    best = None
+    for name, (la, lo) in _CLINIC_COORDS.items():
+        dx = (lon - lo) * 111.32 * math.cos(math.radians(la))
+        dy = (lat - la) * 110.57
+        d = math.hypot(dx, dy)
+        if best is None or d < best[1]:
+            best = (name, d)
+    name, d = best
+    return f"near {name}" if d <= 8 else f"{d:.0f} km from {name}"
+
+
+def _targeting_text(t):
+    """One readable line: where, ages, genders, interests."""
+    import re
+    geo = t.get("geo_locations") or {}
+    parts = []
+    for c in geo.get("custom_locations", []):
+        unit = "mi" if c.get("distance_unit") == "mile" else "km"
+        parts.append(f"{_near_clinic(c['latitude'], c['longitude'])} · {c['radius']:g} {unit} radius")
+    for c in geo.get("cities", []):
+        unit = "mi" if c.get("distance_unit") == "mile" else "km"
+        parts.append(f"{c['name']} +{c.get('radius', 0):g} {unit}")
+    for c in geo.get("regions", []):
+        parts.append(c.get("name", "region"))
+    where = "; ".join(parts) or "location not set"
+    lo, hi = (t.get("age_range") or [t.get("age_min", 18), t.get("age_max", 65)])[:2]
+    gender = {1: "men only", 2: "women only"}.get((t.get("genders") or [0])[0], "all genders")
+    interests = []
+    for spec in t.get("flexible_spec", []):
+        for k in ("interests", "behaviors", "work_employers"):
+            interests += [re.sub(r"\s*\(.*?\)", "", i["name"]) for i in spec.get(k, [])]
+    audience = ("interests: " + ", ".join(dict.fromkeys(interests))) if interests else "broad (no interests)"
+    return f"{where} · ages {lo}–{hi} · {gender} · {audience}"
+
+
+def fetch_ad_info():
+    """ad_id -> status / budget / targeting for every ad in the account, or {}
+    on any failure (the extra columns then stay blank; the rest is unchanged)."""
+    import json
+    import os
+    import urllib.parse
+    import urllib.request
+    token = os.environ.get("META_ACCESS_TOKEN")
+    acct = os.environ.get("META_AD_ACCOUNT_ID", "164830011")
+    if not token:
+        return {}
+    q = {"limit": 200, "access_token": token,
+         "fields": "effective_status,campaign{daily_budget,effective_status},"
+                   "adset{daily_budget,effective_status,targeting}"}
+    url = f"{GRAPH}/act_{acct}/ads?" + urllib.parse.urlencode(q)
+    out = {}
+    try:
+        while url:
+            with urllib.request.urlopen(url, timeout=60) as r:
+                data = json.load(r)
+            for a in data.get("data", []):
+                st = a.get("effective_status", "")
+                camp, adset = a.get("campaign", {}), a.get("adset", {})
+                active = st in ("ACTIVE", "WITH_ISSUES")
+                detail = {"ACTIVE": "", "WITH_ISSUES": "Meta flagged an issue — check Ads Manager",
+                          "PAUSED": "Ad paused", "CAMPAIGN_PAUSED": "Campaign paused",
+                          "ADSET_PAUSED": "Ad set paused"}.get(st, st.replace("_", " ").title())
+                budget = adset.get("daily_budget") or camp.get("daily_budget")
+                out[a["id"]] = {
+                    "status": "Active" if active else "Paused", "detail": detail,
+                    "budget": round(int(budget) / 100, 2) if budget else "",
+                    "targeting": _targeting_text(adset.get("targeting") or {})}
+            url = (data.get("paging") or {}).get("next")
+    except Exception as e:
+        print(f"  WARN Meta ad-info fetch failed: {e}")
+        return {}
+    print(f"  Meta: status + targeting for {len(out)} ads")
+    return out
+
+
 def _pct(n, d):
     return f"{round(100 * n / d)}%" if d else "—"
 
@@ -312,7 +394,8 @@ def _campaign_clinic(spend_rows, leads):
     return out
 
 
-def build_rows(leads, now, spend_rows):
+def build_rows(leads, now, spend_rows, ad_info=None):
+    ad_info = ad_info or {}
     have_spend = spend_rows is not None
     spend_rows = spend_rows or []
     months = defaultdict(list)
@@ -368,11 +451,18 @@ def build_rows(leads, now, spend_rows):
         aid = l.get("ad_id") or ""
         agroups[aid].append(l)
         a_name.setdefault(aid, l["ad"] if aid else "(ad not known)")
-    out += [["BY AD (campaign — ad, current names)"], ["Ad"] + STAGE_HDR + SPEND_HDR]
+    out += [["BY AD (campaign — ad, current names; active ads first)"],
+            ["Ad"] + STAGE_HDR + SPEND_HDR + AD_EXTRA_HDR]
+    is_live = lambda a: ad_info.get(a, {}).get("status") == "Active"
     for aid in sorted(set(agroups) | {k for k, v in a_spend.items() if v},
-                      key=lambda a: (-len(agroups.get(a, [])), -a_spend.get(a, 0))):
-        out.append(_stage_row(a_name[aid], agroups.get(aid, []),
-                              sp(a_spend.get(aid, 0.0)) if aid else None, a_mleads.get(aid, 0)))
+                      key=lambda a: (not is_live(a), -len(agroups.get(a, [])), -a_spend.get(a, 0))):
+        row = _stage_row(a_name[aid], agroups.get(aid, []),
+                         sp(a_spend.get(aid, 0.0)) if aid else None, a_mleads.get(aid, 0))
+        info = ad_info.get(aid)
+        if info:
+            row = row + [""] * (len(["Ad"] + STAGE_HDR + SPEND_HDR) - len(row)) + [
+                info["status"], info["detail"], info["budget"], info["targeting"]]
+        out.append(row)
     out.append([])
 
     out.append(["LEAD DETAIL (newest first)"])
@@ -398,6 +488,7 @@ def build_rows(leads, now, spend_rows):
             ["  IA performed = first IA after the lead, attended. Rebooked = a later appointment that wasn't cancelled/DNA."],
             ["  Total Appointments = attended 1-to-1 appointments since the lead (Pilates classes not included). Revenue = Cliniko invoices since the lead date."],
             ["  Meta Spend = live from Meta (ad account 164830011), every campaign incl. ones that don't collect leads (e.g. Omagh Launch). Cost / Lead uses OUR lead count; Meta-Reported Leads is Meta's own count, for comparison."],
+            ["  Status / Targeting (BY AD, right-hand columns) = live from Meta: Active only if the ad, its ad set and its campaign are all on. Budget = the ad set's (or campaign's) daily budget. Ads Meta has deleted show blank."],
             ["  Return = revenue so far ÷ spend. It grows as treatment courses complete, so recent months always look lower."]]
     return out
 
@@ -419,7 +510,7 @@ def main():
         ws = _retry(lambda: sh.worksheet(TAB), "open tab")
     except gspread.exceptions.WorksheetNotFound:
         ws = None
-    rows = build_rows(leads, now, spend)
+    rows = build_rows(leads, now, spend, fetch_ad_info())
     for r in rows[:9]:
         print([c for i, c in enumerate(r) if i in (0, 1, 2, 4, 10, 12, 14, 16, 17)])
     print(f"... {len(rows)} rows")
