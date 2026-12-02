@@ -1411,7 +1411,7 @@ def ia_rebook_rate_for_window(start_dt_utc, end_dt_utc):
     }
 
 
-def categorise_episode_notes(notes_text, model="claude-sonnet-4-5"):
+def categorise_episode_notes(notes_text, model="claude-sonnet-5-5"):
     """Return (body_area, pathology) for the given (de-identified) notes text."""
     if not notes_text.strip():
         return None, None

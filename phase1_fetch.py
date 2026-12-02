@@ -3741,7 +3741,9 @@ def write_to_sheet(rows):
     for tab_name, tab_rows in by_tab.items():
         ws, created = get_or_create_tab(sh, tab_name)
         if not created:
-            head = [h.strip() for h in ws.row_values(1)]
+            import sheets_retry
+            head = [h.strip() for h in sheets_retry.gs_retry(
+                lambda w=ws: w.row_values(1), "header read")]
             if head[:len(want_header)] != want_header:
                 # Never append by position to a tab on another layout (the
                 # 2026-11-21 column insert failed here?). Rows stay unwritten
