@@ -1424,8 +1424,8 @@ CAMPAIGN_COLD_TEXT1_FROM = "2026-11-18"
 CAMPAIGN_COLD_TEXT1_UNTIL = "2026-11-20"
 # One follow-up 2 weeks later to non-responders, then leave them; physios only
 # call leads who ASK for a call (Martin 2026-11-14).
-CAMPAIGN_COLD_TEXT2_ON = "2026-12-02"
-CAMPAIGN_COLD_TEXT2_UNTIL = "2026-12-03"
+CAMPAIGN_COLD_TEXT2_ON = ""   # PAUSED 2026-12-02 (Martin): opt-outs after first batch; was 2026-12-02
+CAMPAIGN_COLD_TEXT2_UNTIL = ""   # was 2026-12-03
 
 # Cliniko "Black Friday MOT" appointment type (Martin created 2026-11-14:
 # 40 min, £60, billable item "Initial Consultation", online bookable, the 8
