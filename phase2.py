@@ -490,6 +490,27 @@ def _client():
 
 # ---------------- Weekly Stats ----------------
 
+def _london_dates(start_utc, end_utc):
+    """(first day, END-EXCLUSIVE day) in London time for a UTC window. Plain
+    .date() on a UTC instant is a day early in BST (1 Aug London = 31 Jul 23:00
+    UTC), which the day-level utilisation capacity must not inherit."""
+    from zoneinfo import ZoneInfo
+    L = ZoneInfo("Europe/London")
+    return start_utc.astimezone(L).date(), end_utc.astimezone(L).date()
+
+
+def _counts_toward_hours(a, start_utc):
+    """Non-cancelled appointment counts as used hours. From the standard-hours
+    cutover DNAs are excluded (attended + class hours only); before it, DNAs
+    stay in so published history is unchanged."""
+    import config
+    if a.get("cancelled_at"):
+        return False
+    if a.get("did_not_arrive") and config.uses_standard_hours(_london_dates(start_utc, start_utc)[0]):
+        return False
+    return True
+
+
 def weekly_clinic_stats(start_utc, end_utc):
     """Compute the weekly KPI snapshot for the given window."""
     import config
@@ -590,7 +611,7 @@ def weekly_clinic_stats(start_utc, end_utc):
 
         # Service hours: ALL non-cancelled appointments block physio time, including
         # classes/workshops. Cancelled slots are freed → excluded.
-        if not is_cancelled:
+        if _counts_toward_hours(a, start_utc):
             start_dt = parse_iso(a.get("starts_at"))
             end_dt = parse_iso(a.get("ends_at"))
             if start_dt and end_dt:
@@ -691,7 +712,7 @@ def weekly_clinic_stats(start_utc, end_utc):
     # Capacity = sum of physios' AVAILABLE hours this week (roster-derived, excl.
     # annual leave), so utilisation = hours delivered ÷ hours available and it
     # reconciles with the Weekly Team Stats roll-up.
-    capacity_hours = config.clinic_weekly_hours_on(start_utc.date(), end_utc.date())
+    capacity_hours = config.clinic_weekly_hours_on(*_london_dates(start_utc, end_utc))
     util_pct = (used_hours / capacity_hours) * 100 if capacity_hours else None
     # IA Rebook % uses strict 4 IAs only — diagnostic types are excluded
     ia_rebook_pct = (n_ias_rebooked / n_strict_ias_performed * 100) if n_strict_ias_performed else None
@@ -786,7 +807,7 @@ def weekly_stats_per_physio(start_utc, end_utc):
         if not prac_id:
             continue
         s = _slot(_display(prac_id))
-        if not a.get("cancelled_at"):
+        if _counts_toward_hours(a, start_utc):
             s_dt = parse_iso(a.get("starts_at"))
             e_dt = parse_iso(a.get("ends_at"))
             if s_dt and e_dt:
@@ -825,7 +846,7 @@ def weekly_stats_per_physio(start_utc, end_utc):
         used_hrs = s["used_minutes"] / 60
         # Date-aware: a leaver keeps capacity for weeks they actually worked, and
         # has none afterwards (utilisation renders "—" rather than a false 0%).
-        avail = config.weekly_hours_on(s["display"], start_utc.date(), end_utc.date())
+        avail = config.weekly_hours_on(s["display"], *_london_dates(start_utc, end_utc))
         s["used_hours"] = round(used_hrs, 1)
         s["available_hours"] = avail
         s["util_pct"] = (used_hrs / avail * 100) if avail else None
@@ -1167,7 +1188,7 @@ def _monthly_stats_per_physio_uncached(start_utc, end_utc):
         stats["full_names"].add(full)
 
         # Service hours: ALL non-cancelled appointments (incl classes — physio time blocked)
-        if not is_cancelled:
+        if _counts_toward_hours(a, start_utc):
             s_dt = parse_iso(a.get("starts_at"))
             e_dt = parse_iso(a.get("ends_at"))
             if s_dt and e_dt:
@@ -1313,7 +1334,7 @@ def _monthly_stats_per_physio_uncached(start_utc, end_utc):
         used_hrs = stats["used_minutes"] / 60
         stats["used_hours"] = round(used_hrs, 2)
         # Date-aware: see weekly_stats_per_physio.
-        avail = config.monthly_hours_on(stats["display"], start_utc.date(), end_utc.date())
+        avail = config.monthly_hours_on(stats["display"], *_london_dates(start_utc, end_utc))
         stats["available_hours"] = avail
         stats["util_pct"] = (used_hrs / avail * 100) if avail else None
 

@@ -2491,7 +2491,7 @@ def write_performance_dashboard_tab():
     out.append(["  Gen Pop PVA = (1. Initial Appt attended + 2. Review Appt attended) ÷ 1. Initial Appt attended. Gold standard ≥ 6."])
     out.append(["  DNA % / CNA % = non-IA no-shows / cancellations ÷ Review Appointments (= Total Appts − NPs)."])
     out.append(["  CNA/DNA 1st % = (IACNA + IADNA) ÷ NPs = pre-IA drop-off rate. Gold standard < 2%."])
-    out.append(["  Utilization % = (attended + DNA + group session hours) ÷ available hours per physio."])
+    out.append(["  Utilization % = (attended + group session hours; DNAs excluded from Dec 2026, included before) ÷ available hours. From 1 Dec 2026: 6.5 h per available working day per physio (32.5 h/wk; Marty & Julie keep own hours; leave/stat day = −6.5 h). Earlier periods stay on the old contracted-hours basis."])
     out.append([])
     out.append(["Colour key: green = meets standard, yellow = within 10% of standard, red = below."])
 
@@ -2652,7 +2652,7 @@ def write_weekly_snapshot_tab(weeks_back=1):
     out.append(["  DNA+CNA % = combined rate (target <10%)."])
     out.append(["  CNA/DNA 1st % = (IACNA + IADNA) / IAs Performed = pre-IA drop-off rate (target <2%)."])
     out.append(["  Clinic Rebook % = of unique patients seen this week, % with any future booking in the diary."])
-    out.append(["  Utilization % = non-cancelled appointment hours delivered (incl. group sessions) ÷ hours the physios were AVAILABLE that week (roster-derived, excludes anyone on annual leave for the whole week)."])
+    out.append(["  Utilization % = appointment hours delivered (incl. group sessions; DNAs excluded from Dec 2026) ÷ hours the physios were AVAILABLE that week (roster-derived; from 1 Dec 2026 = 6.5 h per available working day per physio, leave/stat day removes 6.5 h; earlier weeks on the old basis)."])
     out.append(["  Reactivations = drop-off patients (cancelled / no-showed / attended an IA and booked nothing, leaving no future appointment) who then rebooked, regaining a future appointment. Counted once, in the week they rebooked. Same canonical engine as the weekly Sinead DM and the EOD number."])
 
     # All compute succeeded — now touch the sheet atomically (sh opened above to
@@ -2762,8 +2762,8 @@ def write_weekly_team_stats_tab(weeks_back=4):
 
     out.append([])
     out.append(["Definitions:"])
-    out.append(["  Utilisation % = non-cancelled appointment hours (incl. group sessions) ÷ that physio's available WEEKLY hours."])
-    out.append(["  Weekly hours are derived from monthly contracted hours (÷ 4.345). Override config.PHYSIO_WEEKLY_HOURS for exact figures."])
+    out.append(["  Utilisation % = delivered appointment hours (incl. group sessions; DNAs excluded from Dec 2026) ÷ that physio's available WEEKLY hours."])
+    out.append(["  Available hours: from 1 Dec 2026 = 6.5 h x available working days (32.5 h/wk, Marty & Julie keep own hours); before that, monthly contracted hours ÷ 4.345."])
     out.append(["  Clinic Rebook % = of the unique patients a physio ATTENDED that week, the share with any future booking in the diary."])
     out.append(["  Clinic Average / w/o M&J = team roll-up of the per-physio figures (w/o M&J excludes Marty + Julie)."])
     out.append(["Colour key: green = meets standard, yellow = within 10%, red = below."])

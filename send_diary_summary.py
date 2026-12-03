@@ -188,8 +188,7 @@ def week_target(member, monday, next_monday):
     t = (member or {}).get("diary_target")
     if not t:
         return None
-    hrs = config.monthly_hours_on(member["display"], monday, next_monday - timedelta(days=1))
-    scale = (hrs / member["monthly_hours"]) if hrs and member.get("monthly_hours") else 1.0
+    scale = config.hours_factor(member, monday)
     return {k: tuple(int(v * scale + 0.5) for v in t[k]) for k in ("ias", "appts")}
 
 

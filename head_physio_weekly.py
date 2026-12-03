@@ -191,7 +191,9 @@ def compute_period(period, packages_by_physio=None):
             1: s.get("total_apts", 0), 2: ias, 3: rebooked,
             5: packages_by_physio.get(name, 0),
             7: s.get("cnas_review", 0), 8: s.get("dnas_review", 0),
-            10: round(monthly / 4.345 * 60 * days / len(config.work_days(name))) if monthly else 0,
+            10: (round(config.STANDARD_DAILY_HOURS * 60 * days * config.hours_factor(member, start))
+                 if member and config.uses_standard_hours(start) and config.is_standard_hours_member(name)
+                 else round(monthly / 4.345 * 60 * days / len(config.work_days(name))) if monthly else 0),
             11: round(s.get("used_minutes", 0)),
         }
         rows.append(_row(name, vals))

@@ -453,14 +453,80 @@ def available_weekdays(display, first_day, last_day):
     return n
 
 
+# ---------------------------------------------------------------------------
+# ONE UTILISATION STANDARD (Martin, 3 Dec 2026)
+# ---------------------------------------------------------------------------
+# Every physio EXCEPT the owners (Marty, Julie — part-time clinical, own hours)
+# has 32.5 available clinical hours a week = 6.5 per working day = 1,495 a year
+# (230 working days after 30 days leave incl. stat days). A leave or stat day
+# removes 6.5 h; NOTHING else is deducted (CPD, huddles, team meetings, 1-2-1s
+# and breaks are already inside the 32.5).
+#   Utilisation = (attended 1-2-1 hours + class hours, DNAs EXCLUDED)
+#                 ÷ (6.5 × available working days in the period)
+# Reference: 70% = 22.75 h/wk · 80% = 26.0 · 90% = 29.25.
+# Periods STARTING before STANDARD_HOURS_FROM keep the old basis (monthly_hours
+# ÷ 4.345, DNAs in the numerator) so history never silently restates on a
+# rebuild — November 2026 and earlier stay as published.
+STANDARD_DAILY_HOURS = 6.5
+STANDARD_WEEKLY_HOURS = 32.5
+STANDARD_HOURS_FROM = date(2026, 12, 1)
+
+
+def uses_standard_hours(period_start):
+    """True if a period starting on `period_start` is on the new 6.5h/day basis."""
+    return _norm_date(period_start) >= STANDARD_HOURS_FROM
+
+
+def is_standard_hours_member(display):
+    """Everyone except the owner-consultants (Marty, Julie) is on the standard."""
+    m = _member(display)
+    return bool(m) and not m.get("owner_consultant")
+
+
+def hours_factor(member, on):
+    """Phased-return multiplier on `on` (Erin 50% in Sept 2026 = 0.5), else 1.0."""
+    ps = _norm_date(on)
+    for hp in member.get("hours_periods") or []:
+        if _as_date(hp["from"]) <= ps <= _as_date(hp["to"]) and member.get("monthly_hours"):
+            return hp["monthly_hours"] / member["monthly_hours"]
+    return 1.0
+
+
+def standard_hours_on(display, period_start, period_end, force=False):
+    """Available hours on the standard basis for [period_start, period_end) —
+    END EXCLUSIVE, London dates. 6.5 × Mon–Fri days the physio was on the team,
+    not on leave and the clinic open. None if zero (renders "—"). `force`
+    ignores the cutover date (used to restate earlier months on the new basis)."""
+    m = _member(display)
+    if not m or not is_standard_hours_member(display):
+        return None
+    ps, pe = _norm_date(period_start), _norm_date(period_end)
+    if not force and not uses_standard_hours(ps):
+        return None
+    off = [(_as_date(lv["from"]), _as_date(lv.get("to") or lv["from"]))
+           for lv in m.get("leave") or []]
+    n, d = 0, ps
+    while d < pe:
+        if (d.weekday() < 5 and d not in CLINIC_CLOSED_DAYS and is_active_on(m, d)
+                and not any(a <= d <= b for a, b in off)):
+            n += 1
+        d += timedelta(days=1)
+    h = STANDARD_DAILY_HOURS * n * hours_factor(m, ps)
+    return round(h, 2) if h else None
+
+
 def monthly_hours_on(display, period_start, period_end):
-    """Monthly capacity for `display` during a period — None if they weren't on
-    the team then (or were on annual leave for the whole period), which makes
-    utilisation render as "—" instead of a false 0% and removes them from the
-    clinic denominator."""
+    """Available hours for `display` over a period (named "monthly" for history —
+    it is used for weeks too). New standard basis from STANDARD_HOURS_FROM for
+    everyone but the owners (END EXCLUSIVE London dates); before that, monthly
+    contracted hours. None if they weren't on the team / were away the whole
+    period, which renders utilisation as "—" and drops them from the clinic
+    denominator."""
     m = _member(display)
     if not m or not is_active_in_period(m, period_start, period_end):
         return None
+    if uses_standard_hours(period_start) and is_standard_hours_member(display):
+        return standard_hours_on(display, period_start, period_end)
     if on_leave_whole_period(m, period_start, period_end):
         return None
     ps = _norm_date(period_start)
@@ -472,6 +538,9 @@ def monthly_hours_on(display, period_start, period_end):
 
 def weekly_hours_on(display, period_start, period_end):
     """Weekly capacity for `display` during a period (see monthly_hours_on)."""
+    m = _member(display)
+    if (m and uses_standard_hours(period_start) and is_standard_hours_member(display)):
+        return monthly_hours_on(display, period_start, period_end)
     hrs = monthly_hours_on(display, period_start, period_end)
     return round(hrs / 4.345, 1) if hrs else None
 
