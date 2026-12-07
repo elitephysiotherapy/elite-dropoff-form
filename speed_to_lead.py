@@ -1522,6 +1522,8 @@ def run_once(dry_run: bool = False) -> int:
     2026-11-15). Same alerting as run_forever, with the consecutive-failure
     count kept in bot_state between runs. Returns the process exit code."""
     import bot_state
+    import faulthandler   # if a run is about to be killed at 50s, show where it is stuck
+    faulthandler.dump_traceback_later(40, exit=False)
     try:
         stats = tick(dry_run=dry_run, log=lambda m: print(m, flush=True),
                      inline_final=False)
