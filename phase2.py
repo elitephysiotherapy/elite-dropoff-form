@@ -191,84 +191,6 @@ def find_episode(all_appts, gap_days=GAP_DAYS_FOR_NEW_EPISODE):
     return all_appts[episode_start_idx], all_appts[episode_start_idx:], reason
 
 
-_DISCHARGE_NOTES_CACHE = {}
-
-
-def episode_discharged(appt, history, patient_id):
-    """True if the EPISODE OF CARE this appointment sits in was closed with a
-    treatment note answering "Patient Successfully Discharged?" = Yes.
-
-    A cancellation / DNA / "no rebook" in a discharged episode is not a drop-off
-    (Danny McIvor, Dec 2026: discharged 1 Dec, the leftover appointment he no
-    longer needed was cancelled 4 Dec and was counted against Molai).
-
-    Rules (Martin 2026-12-07):
-      * Episode = from the latest ATTENDED IA-type appointment on/before `appt`
-        up to the next attended IA after it. A patient discharged for one issue
-        who later re-attends an IA for another starts a NEW episode, so the old
-        discharge never excuses a drop-off in the new one.
-      * The note is matched to the episode by the date of the appointment it
-        belongs to (note.booking), NOT by when it was written or finalised -
-        physios often complete notes after cancelling the patient's future
-        appointment. Falls back to the note's created date.
-      * Not discharged if the patient ATTENDED anything in the episode after
-        the discharge note's appointment (the discharge was not final).
-      * Never call this for a never-attended IA (IACNA/IADNA): that is a new
-        episode by definition.
-    """
-    from send_discharge_wins_weekly import discharge_answer
-    start = parse_iso(appt.get("starts_at"))
-    if not start or not patient_id:
-        return False
-
-    def _attended(a):
-        return not a.get("cancelled_at") and not a.get("did_not_arrive")
-
-    anchors = sorted(
-        (parse_iso(a.get("starts_at")) for a in history
-         if id_from_link(a.get("appointment_type")) in PHASE2_EPISODE_ANCHOR_IA_TYPE_IDS
-         and _attended(a) and a.get("starts_at")))
-    ep_start = max((d for d in anchors if d <= start), default=None)
-    ep_end = min((d for d in anchors if d > start), default=None)
-
-    if patient_id not in _DISCHARGE_NOTES_CACHE:
-        _DISCHARGE_NOTES_CACHE[patient_id] = [
-            n for n in fetch_all(f"/patients/{patient_id}/treatment_notes")
-            if not n.get("deleted_at") and not n.get("archived_at")]
-    appt_start_by_id = {str(a.get("id")): parse_iso(a.get("starts_at")) for a in history}
-
-    for n in _DISCHARGE_NOTES_CACHE[patient_id]:
-        if discharge_answer(n) != "yes":
-            continue
-        booking_id = id_from_link(n.get("booking"))
-        n_date = appt_start_by_id.get(str(booking_id)) or parse_iso(n.get("created_at"))
-        if not n_date:
-            continue
-        if ep_start and n_date < ep_start:
-            continue
-        if ep_end and n_date >= ep_end:
-            continue
-        if any(_attended(a) and parse_iso(a.get("starts_at")) > n_date
-               and (not ep_end or parse_iso(a.get("starts_at")) < ep_end)
-               for a in history if a.get("starts_at")):
-            continue          # kept attending after the "discharge" - not final
-        return True
-    return False
-
-
-def _discharged_episode_exempt(appt, pid, history):
-    """A cancellation/DNA of an ESTABLISHED patient (not a never-attended IA)
-    whose episode of care was closed with 'successfully discharged: yes' is not
-    a drop-off - treated like a reschedule by the stats counters."""
-    try:
-        if id_from_link(appt.get("appointment_type")) in PHASE2_EPISODE_ANCHOR_IA_TYPE_IDS:
-            return False
-        return episode_discharged(appt, history, pid)
-    except Exception as e:
-        print(f"  WARN discharge check failed for appt {appt.get('id')}: {e}")
-        return False
-
-
 def session_number_for(appt_id, episode_appts):
     """1-indexed position of appt_id in the episode (None if not present)."""
     for i, a in enumerate(episode_appts, start=1):
@@ -638,7 +560,7 @@ def weekly_clinic_stats(start_utc, end_utc):
             and not h.get("cancelled_at")
             and str(h.get("id")) != appt_id
             for h in _get_history(pid)
-        ) or _discharged_episode_exempt(appt, pid, _get_history(pid))
+        )
 
     # DNAs that count = not rescheduled + first unresolved DNA per patient
     candidates = []
@@ -1029,7 +951,7 @@ def _monthly_stats_per_physio_uncached(start_utc, end_utc):
             and not h.get("cancelled_at")
             and str(h.get("id")) != appt_id
             for h in _get_history(pid)
-        ) or _discharged_episode_exempt(appt, pid, _get_history(pid))
+        )
 
     def _build_true_dna_set(appts_list):
         """DNA counts only if patient hasn't subsequently attended/rebooked

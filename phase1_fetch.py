@@ -784,13 +784,6 @@ def collect_dropoffs(date_override=None, lookback_days=None, skip_appointment_id
         # appointment records or the history fetch reproduces it off-cron, so
         # log what the 07:00 run actually saw. Remove once diagnosed.
         kind = classify_dropoff(a, type_id, history)
-        # Not a drop-off if the episode of care was closed with "successfully
-        # discharged: yes" (Danny McIvor, Dec 2026). Episode-aware, ignores when
-        # the note was written. Never-attended IAs (iacna/iadna) are exempt from
-        # this check - a new IA is a new episode.
-        if kind in ("iadnr", "cancelled", "did_not_attend") \
-                and p2.episode_discharged(a, history, patient_id):
-            continue
         if kind is None:
             # Either: reschedule (cancelled + future booking) OR attended IA with future booking
             if is_cancelled:
