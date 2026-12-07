@@ -1436,14 +1436,31 @@ def categorise_episode_notes(notes_text, model="claude-sonnet-5-5"):
     """Return (body_area, pathology) for the given (de-identified) notes text."""
     if not notes_text.strip():
         return None, None
-    msg = _client().messages.create(
-        model=model,
-        max_tokens=200,
-        system=[{"type": "text", "text": CATEGORISATION_PROMPT,
-                 "cache_control": {"type": "ephemeral"}}],
-        messages=[{"role": "user", "content": notes_text}],
-    )
-    text = msg.content[0].text.strip()
+    # claude-sonnet-5-5 can emit a "thinking" block first. With the old
+    # max_tokens=200 that thinking could eat the whole budget (stop_reason
+    # max_tokens, no text block) and content[0].text then raised -> the sheet
+    # showed "(ai error)" on ~half the rows from 4 Dec 2026. So: thinking off,
+    # generous budget, read the TEXT block(s) only, retry once if still empty.
+    text = ""
+    for attempt in range(3):
+        msg = _client().messages.create(
+            model=model,
+            max_tokens=1024,
+            thinking={"type": "between_tools"},  # this model's "no thinking"
+            system=[{"type": "text", "text": CATEGORISATION_PROMPT,
+                     "cache_control": {"type": "ephemeral"}}],
+            messages=[{"role": "user", "content": notes_text}],
+        )
+        text = "".join(b.text for b in msg.content
+                       if getattr(b, "type", "") == "text").strip()
+        if text:
+            break
+        print(f"  categoriser returned no text (stop_reason={msg.stop_reason}, "
+              f"blocks={[b.type for b in msg.content]}), attempt {attempt + 1}/3")
+        time.sleep(2 * (attempt + 1))
+    if not text:
+        raise RuntimeError(f"categoriser returned no text after 3 attempts "
+                           f"(stop_reason={msg.stop_reason})")
     body_area, pathology = None, None
     for line in text.splitlines():
         if line.lower().startswith("body_area:"):

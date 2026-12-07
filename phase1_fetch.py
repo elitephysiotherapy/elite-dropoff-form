@@ -1264,6 +1264,10 @@ def enrich_phase2(rows):
             r["body_area"] = "n/a (pre-IA)"
             continue
 
+        # "(ai error)" is a failed attempt, not an answer: treat as empty so the
+        # next run retries it (it used to stick forever).
+        if r.get("body_area") == "(ai error)":
+            r["body_area"] = ""
         if not r.get("body_area") and anchor:
             anchor_dt = p2.parse_iso(anchor["starts_at"])
             notes_text, n_notes, fallback = p2.build_episode_notes_text(pid, anchor_dt)
@@ -1277,7 +1281,8 @@ def enrich_phase2(rows):
                     else:
                         r["body_area"] = "(uncategorised)"
                 except Exception as e:
-                    print(f"  WARN AI call failed for {r['patient']}: {e}")
+                    print(f"  WARN AI call failed for {r['patient']}: "
+                          f"{type(e).__name__}: {e}")
                     r["body_area"] = "(ai error)"
             else:
                 r["body_area"] = "n/a (no notes)"
