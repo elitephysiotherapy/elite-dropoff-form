@@ -69,6 +69,11 @@ def build_jobs(dry: bool) -> list[Job]:
             alert_after=(5, 60),
             alert_text="Speed-to-lead runs keep timing out — new Meta leads are "
                        "*not* being texted or posted."))
+    if os.environ.get("STL_ENABLED", "1") == "1":
+        jobs.append(Job(                       # own job so its slow Cliniko reads
+            "stl_final_texts",                 # can never stall new-lead texting
+            ["speed_to_lead.py", "--final"],
+            every=120, timeout=240, first_delay=30))
     if os.environ.get("TEAM_SHEET_SYNC", "1") == "1":
         jobs.append(Job(
             "team_sheet", ["team_sheet.py", "--once"],

@@ -696,7 +696,8 @@ def _start_at() -> datetime:
     return datetime.fromisoformat(config.STL_START_AT).astimezone(LONDON)
 
 
-def tick(now: datetime | None = None, dry_run: bool = False, log=print) -> dict:
+def tick(now: datetime | None = None, dry_run: bool = False, log=print,
+         inline_final: bool = True) -> dict:
     now = (now or datetime.now(LONDON)).astimezone(LONDON)
     ws = state_ws()
     state = read_state(ws)
@@ -881,10 +882,14 @@ def tick(now: datetime | None = None, dry_run: bool = False, log=print) -> dict:
             log(f"  reminder post failed: {exc}")
 
     # 3b. Final text to leads we never reached (Mon–Fri 09:00–20:00 only).
-    try:
-        stats["final_texted"] = send_final_texts(ws, state, now, log)
-    except Exception as exc:       # never let this step break the rest
-        log(f"  final texts skipped: {exc}")
+    # inline_final=False (bot_worker) = this runs in its own job instead
+    # (run_final_once): its Cliniko look-ups blew the 50s limit on Mon 7 Dec
+    # 2026 and stopped NEW leads being texted at all.
+    if inline_final:
+        try:
+            stats["final_texted"] = send_final_texts(ws, state, now, log)
+        except Exception as exc:       # never let this step break the rest
+            log(f"  final texts skipped: {exc}")
 
     # 3c. "Due a call now" list at 12:30 / 17:30 (Fri 12:30).
     try:
@@ -1518,7 +1523,8 @@ def run_once(dry_run: bool = False) -> int:
     count kept in bot_state between runs. Returns the process exit code."""
     import bot_state
     try:
-        stats = tick(dry_run=dry_run, log=lambda m: print(m, flush=True))
+        stats = tick(dry_run=dry_run, log=lambda m: print(m, flush=True),
+                     inline_final=False)
         if any(stats.values()):
             print(f"speed-to-lead: {stats}", flush=True)
         if not dry_run:
@@ -1540,9 +1546,26 @@ def run_once(dry_run: bool = False) -> int:
         return HANDLED_ERROR
 
 
+def run_final_once() -> int:
+    """The final-text step alone, as its own bot_worker job (generous limit)."""
+    try:
+        now = datetime.now(LONDON)
+        ws = state_ws()
+        n = send_final_texts(ws, read_state(ws), now, lambda m: print(m, flush=True))
+        if n:
+            print(f"final texts sent: {n}", flush=True)
+    except CacheWarming as exc:
+        print(f"  final texts: waiting for patient-phone cache ({exc})", flush=True)
+    except Exception as exc:
+        print(f"  final texts skipped: {exc}", flush=True)
+    return 0
+
+
 if __name__ == "__main__":
     from dotenv import load_dotenv
     load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
+    if "--final" in sys.argv:
+        sys.exit(run_final_once())
     if "--once" in sys.argv:
         sys.exit(run_once(dry_run="--dry" in sys.argv))
     if "--tick" in sys.argv:
