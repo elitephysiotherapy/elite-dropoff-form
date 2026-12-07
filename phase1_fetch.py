@@ -3880,6 +3880,78 @@ def _patient_id_for_appt(p2, appt_id):
     return None
 
 
+def recheck_late_dnas(dry_run=False, days=None):
+    """Re-test recent IADNR rows against Cliniko and flip them to IADNA when the
+    appointment has since been marked a DNA.
+
+    Why: an appointment nobody has flagged yet looks ATTENDED in Cliniko, so a
+    DNA that reception marks after the 05:15 run is first written as IADNR
+    (Cathy Averell, 2 Dec 2026: IA booked 2.5h ahead, DNA marked next morning
+    09:40, row said IADNR against Kelly although she never attended). Rows are
+    otherwise never revisited. Window = DAILY_LOOKBACK_DAYS (10) by appointment
+    date, so older published history never moves. Only iadnr -> iadna, and only
+    when classify_dropoff itself now says iadna; body area becomes
+    "n/a (pre-IA)" as for every pre-IA drop-off.
+    """
+    import phase2 as p2
+    days = DAILY_LOOKBACK_DAYS if days is None else days
+    sh = open_spreadsheet()
+    now = datetime.now(LONDON).replace(tzinfo=None)
+    cutoff = now - timedelta(days=days)
+    type_col = SHEET_COLUMNS.index("dropoff_type") + 1
+    area_col = SHEET_COLUMNS.index("body_area") + 1
+    checked = flipped = 0
+    for ws in sh.worksheets():
+        if not ws.title.startswith("W/C "):
+            continue
+        try:
+            week_start = datetime.strptime(ws.title.replace("W/C ", ""), "%d %b %Y")
+        except ValueError:
+            continue
+        if week_start + timedelta(days=7) < cutoff:
+            continue
+        try:
+            records = ws.get_all_records()
+        except Exception as e:
+            print(f"  WARN couldn't read {ws.title} for late-DNA check: {e}")
+            continue
+        for sheet_row, row in enumerate(records, start=2):
+            if str(row.get("Drop-off Type") or "").strip().lower() != "iadnr":
+                continue
+            appt_id = str(row.get("appointment_id") or "")
+            try:
+                appt_dt = datetime.strptime(str(row.get("Appointment Date")), "%Y-%m-%d %H:%M")
+            except ValueError:
+                continue
+            if not appt_id or appt_dt < cutoff:
+                continue
+            checked += 1
+            try:
+                r = p2.SESSION.get(f"{p2.BASE}/individual_appointments/{appt_id}", timeout=30)
+                if r.status_code != 200:
+                    continue
+                appt = r.json()
+                if not appt.get("did_not_arrive") or appt.get("cancelled_at"):
+                    continue
+                pid = id_from_link(appt.get("patient"))
+                type_id = id_from_link(appt.get("appointment_type"))
+                history = p2.fetch_patient_full_history(pid)
+                if classify_dropoff(appt, type_id, history) != "iadna":
+                    continue
+            except Exception as e:
+                print(f"  WARN late-DNA check failed for appt {appt_id}: {e}")
+                continue
+            print(f"  late DNA: {ws.title} row {sheet_row} {row.get('Patient Name')} "
+                  f"iadnr -> iadna{' (dry run)' if dry_run else ''}")
+            if not dry_run:
+                ws.update_cell(sheet_row, type_col, "iadna")
+                ws.update_cell(sheet_row, area_col, "n/a (pre-IA)")
+            flipped += 1
+    print(f"  Late-DNA check: {checked} IADNR rows checked, "
+          f"{flipped} {'would be ' if dry_run else ''}flipped to IADNA")
+    return flipped
+
+
 def detect_rebookings(dry_run=False):
     """Auto-promote drop-off rows to 'rebooked' once the patient is back in the diary.
 
@@ -4065,6 +4137,11 @@ def main():
             print(f"  tab order: {n} tab(s) moved")
         except Exception as e:
             print(f"  WARN weekly tab sort failed: {e}")
+        print("Re-checking recent IADNRs for late-marked DNAs…")
+        try:
+            recheck_late_dnas()
+        except Exception as e:
+            print(f"  WARN late-DNA re-check failed: {e}")
         print("Checking for auto-detected rebookings…")
         try:
             detect_rebookings()
