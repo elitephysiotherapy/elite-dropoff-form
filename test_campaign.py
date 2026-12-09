@@ -285,6 +285,8 @@ class _R:  # noqa: E302
     def json(self): return {"sid": "SMx"}
 def _fake_post(url, data=None, json=None, **kw):  # noqa: E302
     _posted.append(data or json); return _R()
+from marketing import optout as _optout  # noqa: E402
+_optout.set_state_for_tests([])   # opt-out list: nobody blocked, never touch Sheets
 _old_mode, _old_safe = c.config.CAMPAIGN_MODE, c.config.MARKETING_SAFE_MODE
 c.config.CAMPAIGN_MODE, c.config.MARKETING_SAFE_MODE = "live", True   # = Render on 17 Nov
 with mock.patch("marketing.twilio_client.requests.post", _fake_post):

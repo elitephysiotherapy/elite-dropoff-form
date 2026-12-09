@@ -678,6 +678,48 @@ def _looks_like_optout(body):
     return low.startswith(_OPTOUT_STARTS) or any(p in low for p in _OPTOUT_ANYWHERE)
 
 
+_START_WORDS = {"start", "unstop"}
+
+
+def _optout_kind(body):
+    """'stop' / 'start' / None for an inbound text. Deliberately wider than
+    Twilio's own keyword list: anything that reads as an opt-out blocks future
+    bot texts (a human can lift it with START); a miss is the costly error."""
+    low = (body or "").lower().strip(" .!")
+    if low in _START_WORDS:
+        return "start"
+    if low in _OPTOUT_EXACT or _looks_like_optout(body or ""):
+        return "stop"
+    return None
+
+
+def _record_optout_async(from_number, body, kind):
+    """Write the STOP/START to the central SMS opt-out list (every sender and
+    every flow is checked against it - see marketing/optout.py). Runs first,
+    for ALL inbound texts, before any other routing."""
+    try:
+        from marketing import optout
+        _, pid, _ = get_reply_index().get(_norm_phone(from_number), ("", "", ""))
+        if not pid and kind == "stop":
+            try:
+                crow = campaign.find_by_phone(from_number)
+                pid = (crow or {}).get("Patient ID", "")
+            except Exception:
+                pid = ""
+        optout.record(from_number, kind,
+                      "twilio inbound: " + ("STOP" if kind == "stop" else "START"), pid)
+    except Exception as exc:
+        print(f"twilio inbound: opt-out list write FAILED: {exc}")
+        try:
+            import slack_notifier
+            slack_notifier.alert_owner(
+                f":rotating_light: *Could not record an SMS opt-out* ({from_number}) - "
+                f"{exc}. Untick 'Accepts SMS marketing' in Cliniko by hand and add "
+                f"the number to the SMS Opt-outs tab.")
+        except Exception as exc2:
+            print(f"  WARN opt-out failure alert failed: {exc2}")
+
+
 def verify_twilio_request():
     """Verify Twilio's HMAC-SHA1 signature over the URL + sorted POST params.
 
@@ -765,12 +807,27 @@ def _process_optout_async(from_number):
     name, pid, town = get_reply_index().get(_norm_phone(from_number),
                                             ("", "", ""))
     if not pid:
-        get_slack().chat_postMessage(
-            channel=OMAGH_REPLIES_CHANNEL, unfurl_links=False,
-            text=(f":no_bell: *Opt-out from an unknown number* {from_number}\n"
-                  f"Twilio has stopped further texts, but we could not match "
-                  f"them to a patient — please untick 'Accepts SMS marketing' "
-                  f"in Cliniko if you can identify them."))
+        # Not on the Omagh list: try the Pre-Christmas campaign sheet, which
+        # covers the Cookstown/Maghera recipients. (Before 9 Dec 2026 only the
+        # Omagh index was tried, so a campaign patient's STOP never reached Cliniko.)
+        try:
+            crow = campaign.find_by_phone(from_number)
+        except Exception:
+            crow = None
+        if crow and crow.get("Patient ID"):
+            name, pid, town = crow.get("Name", ""), crow["Patient ID"], ""
+    if not pid:
+        msg = (f":no_bell: *Opt-out from an unknown number* {from_number}\n"
+               f"They are now blocked from ALL bot texts (SMS Opt-outs list), but "
+               f"we could not match them to a patient - please untick 'Accepts "
+               f"SMS marketing' in Cliniko if you can identify them.")
+        get_slack().chat_postMessage(channel=OMAGH_REPLIES_CHANNEL,
+                                     unfurl_links=False, text=msg)
+        try:
+            import slack_notifier
+            slack_notifier.alert_owner(msg)
+        except Exception as exc:
+            print(f"  WARN unmatched opt-out DM failed: {exc}")
         return
     if not CLINIKO_API_KEY:
         get_slack().chat_postMessage(
@@ -831,6 +888,11 @@ def twilio_inbound():
     from_number = (request.form.get("From") or "").strip()
     body = (request.form.get("Body") or "").strip()
 
+    kind = _optout_kind(body)
+    if kind:
+        threading.Thread(target=_record_optout_async,
+                         args=(from_number, body, kind), daemon=True).start()
+
     # A reply from a speed-to-lead lead goes to that lead's #leads thread,
     # not the Omagh campaign channel.
     try:
@@ -843,6 +905,11 @@ def twilio_inbound():
         if body:
             threading.Thread(target=speed_to_lead.post_reply,
                              args=(lead, body, optout), daemon=True).start()
+        return make_response("<Response/>", 200, {"Content-Type": "text/xml"})
+
+    if body.lower().strip(" .!") in _START_WORDS:
+        # START lifts the block (recorded above). It must NOT untick consent,
+        # which the old code did because "start" sat in _OPTOUT_EXACT.
         return make_response("<Response/>", 200, {"Content-Type": "text/xml"})
 
     if body.lower().strip(" .!") in _OPTOUT_EXACT:

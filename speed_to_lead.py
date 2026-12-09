@@ -65,7 +65,7 @@ import slack_notifier
 import meta_leads
 import sheets_retry
 import campaign
-from marketing import twilio_client
+from marketing import optout, twilio_client
 
 try:   # needs the Cliniko API key just to import; tests/dry runs may lack it
     from marketing import cliniko as cliniko_api
@@ -559,6 +559,12 @@ def send_text(phone: str, body: str, live: bool | None = None) -> tuple[bool, st
         return False, "no usable phone number"
     if live is None:
         live = config.STL_LIVE
+    # Opt-out gate. Fail-open here: STL sends from the two-way number, so
+    # Twilio itself already refuses a number that STOPped that sender (21610).
+    if live:
+        blocked, why = optout.check(dest, fail_closed=False)
+        if blocked:
+            return False, f"blocked: {why}"
     if not live:
         body = f"[TEST → {dest}] {body}"
         dest = config.MARKETING_TEST_PHONE

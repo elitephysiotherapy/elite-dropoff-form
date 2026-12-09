@@ -384,6 +384,16 @@ def run_once(post: bool, log=print, now: datetime | None = None):
     if not post:
         return issues
 
+    # Keep the send-time opt-out list current with every STOP/START seen in
+    # Twilio or Cliniko (the webhook records Twilio ones live; this catches
+    # Cliniko-side STOPs and anything the webhook missed).
+    try:
+        from marketing import optout
+        added = optout.sync(cl_stops + tw_stops, "comms-check sync")
+        log(f"comms check: opt-out list synced ({added} change(s))")
+    except Exception as e:
+        log(f"comms check: opt-out sync FAILED: {e}")
+
     ws = check_ws(sh)
     rows = _retry(lambda: ws.get_all_values(), "read Comms Check tab")
     seen = {r[8] for r in rows[1:] if len(r) > 8}

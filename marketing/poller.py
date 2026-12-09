@@ -29,8 +29,16 @@ QUIET_END = getattr(config, "MARKETING_QUIET_END", 8)
 
 # "After an IA" flows limited to one send per patient per window (see collect loop).
 PER_PATIENT_FLOWS = {"ia_survey_sms", "ia_survey_email", "ia_survey_nurture",
-                     "welcome", "iadnr_nudge"}
+                     "welcome", "iadnr_nudge",
+                     "keep_in_touch_90", "keep_in_touch_180", "reactivation_12mo"}
 PER_PATIENT_FLOW_DAYS = 30
+# The keep-in-touch flows dedup on the lapsed appointment's id, and the 7-day
+# lapse window slides daily, so a patient with several appointments (typically a
+# later cancel/DNA) re-qualifies under a NEW anchor and is texted again days after
+# the last one (8 Dec 2026: 3 patients got the 180-day text twice in a week). One
+# per patient per this many days, whatever the anchor.
+PER_PATIENT_FLOW_WINDOWS = {"keep_in_touch_90": 60, "keep_in_touch_180": 120,
+                            "reactivation_12mo": 300}
 
 
 def _mode():
@@ -114,7 +122,8 @@ def run_once():
         # several in a fortnight. Send each such flow at most once per patient
         # per PER_PATIENT_FLOW_DAYS, whatever appointment triggered it.
         if t.flow_name in PER_PATIENT_FLOWS and sent_log.sent_flow_recently(
-                t.patient_id, t.flow_name, PER_PATIENT_FLOW_DAYS):
+                t.patient_id, t.flow_name,
+                PER_PATIENT_FLOW_WINDOWS.get(t.flow_name, PER_PATIENT_FLOW_DAYS)):
             stats["dedup"] += 1
             continue
 

@@ -12,6 +12,7 @@ import os
 import requests
 
 import config
+from marketing import optout
 
 _API = "https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json"
 
@@ -52,6 +53,14 @@ def send_sms(*, to, body, sender=None, safe_mode=None):
     dest = normalise_uk_phone(to)
     if not dest:
         return False, "no destination phone number"
+
+    # Opt-out gate: the ONE choke point for every bot text (send.py, campaign,
+    # Omagh). Checked against the real recipient, before any safe-mode reroute,
+    # and for every sender number — Twilio's own STOP block is per-sender only.
+    if optout.norm(dest) != optout.norm(config.MARKETING_TEST_PHONE):
+        blocked, why = optout.check(dest)
+        if blocked:
+            return False, f"blocked: {why}"
 
     if (config.MARKETING_SAFE_MODE if safe_mode is None else safe_mode):
         body = f"[TEST → {dest}] {body}"

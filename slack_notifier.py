@@ -70,6 +70,15 @@ def _send_dm(email, text, *, target_label, blocks=None):
         return False
 
 
+def alert_owner(text):
+    """Private DM to the CEO for things that must not be missed (e.g. a failed
+    SMS opt-out write). Never raises."""
+    try:
+        _send_dm(config.CEO_SLACK_EMAIL, text, target_label="owner alert")
+    except Exception as exc:
+        print(f"  WARN owner alert failed: {exc}")
+
+
 def _send_dm_to_recipients(emails, text, *, target_label):
     """Send DM to MULTIPLE recipients. In SAFE_MODE, sends one prefixed DM
     to the CEO that lists the intended recipients."""
