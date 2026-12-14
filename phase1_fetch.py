@@ -3742,11 +3742,11 @@ def write_to_sheet(rows):
               f"falling back to per-tab check only")
         global_ids = set()
 
+    import sheets_retry
     want_header = [HEADER_LABELS[c] for c in SHEET_COLUMNS]
     for tab_name, tab_rows in by_tab.items():
         ws, created = get_or_create_tab(sh, tab_name)
         if not created:
-            import sheets_retry
             head = [h.strip() for h in sheets_retry.gs_retry(
                 lambda w=ws: w.row_values(1), "header read")]
             if head[:len(want_header)] != want_header:
@@ -3756,7 +3756,9 @@ def write_to_sheet(rows):
                 print(f"  !! '{tab_name}' is not on the current column layout — "
                       f"{len(tab_rows)} row(s) NOT written", flush=True)
                 continue
-        existing_ids = set(ws.col_values(appt_id_col_index)) if not created else set()
+        existing_ids = set(sheets_retry.gs_retry(
+            lambda w=ws: w.col_values(appt_id_col_index),
+            "appointment id read")) if not created else set()
         existing_ids |= global_ids
         new_rows = [r for r in tab_rows if r["appointment_id"] not in existing_ids]
         for r in tab_rows:
@@ -3801,16 +3803,25 @@ def existing_sheet_state():
     i_patient = SHEET_COLUMNS.index("patient")
     i_canc = SHEET_COLUMNS.index("cancellation_date")
     ids, keys, by_patient = set(), set(), {}
-    for ws in sh.worksheets():
-        if not ws.title.startswith("W/C "):
-            continue
-        try:
-            vals = _gs_retry(
-                lambda w=ws: w.get_all_values(value_render_option="FORMULA"),
-                f"{ws.title} read")
-        except Exception as e:
-            print(f"  WARN couldn't read {ws.title}: {e}")
-            continue
+    # ONE batched read for every W/C tab. This used to be one read per tab,
+    # and the run calls it twice: 35 tabs x 2 = 70 reads in under a minute,
+    # over the 60/min quota, so the 14 Dec 2026 run died with a 429. A
+    # per-tab loop grows by one read per week; a batch read stays flat.
+    titles = [ws.title for ws in _gs_retry(sh.worksheets, "worksheets list")
+              if ws.title.startswith("W/C ")]
+    if not titles:
+        return ids, keys, by_patient
+    resp = _gs_retry(
+        lambda: sh.values_batch_get(
+            ["'" + t.replace("'", "''") + "'" for t in titles],
+            params={"valueRenderOption": "FORMULA"}),
+        "W/C batch read")
+    value_ranges = resp.get("valueRanges", [])
+    if len(value_ranges) != len(titles):
+        raise RuntimeError(f"W/C batch read returned {len(value_ranges)} ranges "
+                           f"for {len(titles)} tabs")
+    for vr in value_ranges:
+        vals = vr.get("values", [])
         for row in vals[1:]:
             aid = str(row[i_appt_id]) if len(row) > i_appt_id and row[i_appt_id] else ""
             if aid and not _ID_RE.fullmatch(aid):
