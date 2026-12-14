@@ -39,6 +39,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -197,6 +198,47 @@ def _lead_forms(token):
     token, which the system-user token hands out via me/accounts."""
     if _forms_cache["forms"] and time.time() - _forms_cache["at"] < 1800:
         return _forms_cache["forms"]
+    # STL runs as a fresh process every minute, so the in-memory cache above never
+    # survives: share it on disk (form ids only, no tokens). 14 Dec 2026: without
+    # this, me/accounts + leadgen_forms ran every tick and hit Meta's app limit (#4).
+    disk = _forms_disk_read()
+    if disk and time.time() - disk["at"] < 1800:
+        _forms_cache.update(at=disk["at"], forms=disk["forms"])
+        return disk["forms"]
+    try:
+        forms = _fetch_lead_forms(token)
+    except RuntimeError:
+        if disk and disk["forms"]:   # Meta throttled/blip: stale form list beats no texts
+            print("  WARN lead-form list fetch failed — using cached list")
+            return disk["forms"]
+        raise
+    _forms_cache.update(at=time.time(), forms=forms)
+    _forms_disk_write(forms)
+    return forms
+
+
+_FORMS_DISK = os.path.join(tempfile.gettempdir(), "meta_lead_forms_cache.json")
+
+
+def _forms_disk_read():
+    try:
+        with open(_FORMS_DISK) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def _forms_disk_write(forms):
+    try:
+        tmp = _FORMS_DISK + f".{os.getpid()}"
+        with open(tmp, "w") as f:
+            json.dump({"at": time.time(), "forms": forms}, f)
+        os.replace(tmp, _FORMS_DISK)
+    except OSError:
+        pass
+
+
+def _fetch_lead_forms(token):
     pages = _graph("me/accounts", token, {"fields": "id,access_token"}).get("data", [])
     page = next((p for p in pages if p["id"] == config.META_PAGE_ID), None)
     if not page:
@@ -211,7 +253,6 @@ def _lead_forms(token):
         after = r.get("paging", {}).get("cursors", {}).get("after") if r.get("paging", {}).get("next") else None
         if not after:
             break
-    _forms_cache.update(at=time.time(), forms=forms)
     return forms
 
 
