@@ -29,6 +29,7 @@ import json
 import os
 import re
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -69,9 +70,19 @@ def _h():
 
 
 def _get(path, **params):
-    r = requests.get(f"{RENDER}{path}", headers=_h(), params=params, timeout=30)
-    r.raise_for_status()
-    return json.loads(r.text, strict=False)
+    # Retry timeouts / 5xx / 429: one slow Render API reply (14 Dec 2026, read
+    # timeout=30) used to abort a whole check and show as a problem.
+    for attempt in range(3):
+        try:
+            r = requests.get(f"{RENDER}{path}", headers=_h(), params=params, timeout=45)
+            if r.status_code in (429, 500, 502, 503, 504) and attempt < 2:
+                raise requests.exceptions.ConnectionError(f"HTTP {r.status_code}")
+            r.raise_for_status()
+            return json.loads(r.text, strict=False)
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError):
+            if attempt == 2:
+                raise
+            time.sleep(5 * (attempt + 1))
 
 
 def _ts(s: str) -> datetime:
