@@ -18,6 +18,7 @@ and a logged failure is not retried (the send-failure alert covers it).
 from datetime import datetime, timedelta
 
 import config
+import sheets_retry
 from marketing import cliniko, common, detractor, send, sent_log, templates
 from marketing.sheets import tab
 
@@ -46,7 +47,12 @@ def parse_date(s):
 def recent_responses(since):
     """Raw Data rows responded on/after `since`, as dicts."""
     out = []
-    for r in tab("NPS - Raw Data").get_all_values()[1:]:
+    # Opening the sheet + reading the tab is a read only (nothing sent yet), so
+    # it is safe to retry. A bare "Connection reset by peer" here crashed the
+    # whole follow-up run (19 Dec 2026); the shared ladder rides those out.
+    rows = sheets_retry.gs_retry(
+        lambda: tab("NPS - Raw Data").get_all_values(), "NPS Raw Data read")
+    for r in rows[1:]:
         r = r + [""] * (RESPONSE_ID + 1 - len(r))
         d = parse_date(r[RESPONDED]) or parse_date(r[DATE])
         if not r[PID] or r[CAT] not in FLOW or d is None or d < since:
