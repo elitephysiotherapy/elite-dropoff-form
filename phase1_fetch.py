@@ -3079,6 +3079,18 @@ def write_monthly_summary_tab():
     try:
         unbooked_by_month = _unbooked_leads_by_month()
         out.append(["=== MONTHLY FUNNEL (last 12 months) ==="])
+        vc_month = {}
+        try:   # IAs Completed = the Hub value-chain rule (config.VALUE_CHAIN_*)
+            import ia_value_chain as ivc
+            _y, _m, _rngs = now.year, now.month, []
+            for _ in range(12):
+                _rngs.append((datetime(_y, _m, 1, tzinfo=LONDON),
+                              datetime(_y + (_m == 12), _m % 12 + 1, 1, tzinfo=LONDON)))
+                _y, _m = (_y, _m - 1) if _m > 1 else (_y - 1, 12)
+            vc_month = {r[0].strftime("%Y-%m"): v["total"]
+                        for r, v in ivc.value_chain_ias_for_ranges(_rngs, now).items()}
+        except Exception as e:  # noqa: BLE001
+            print(f"  WARN value-chain IA monthly count failed, using simple count: {e}")
         out.append(["Month", "Total Leads", "IAs Booked", "Unbooked Leads",
                     "IAs Completed", "IA Show-up %",
                     "Club Completed", "General Pop Completed",
@@ -3101,7 +3113,8 @@ def write_monthly_summary_tab():
                 out.append([label, "—", "—", "—", "—", "—", "—", "—", "—"])
                 continue
             out.append([label, f["total_leads"], f["ias_booked"],
-                        f["unbooked_leads"], f["ias_completed"],
+                        f["unbooked_leads"],
+                        vc_month.get(f"{fy:04d}-{fm:02d}", f["ias_completed"]),
                         f"{f['show_up_pct']*100:.0f}%" if f["ias_booked"] else "—",
                         f["club_completed"], f["gen_completed"],
                         f["total_completed"]])
@@ -3109,7 +3122,8 @@ def write_monthly_summary_tab():
         out.append(["Definitions:"])
         out.append(["  Total Leads = IAs Booked + Unbooked Leads (booked-and-unbooked-on-the-Bookings-sheet)"])
         out.append(["  IAs Booked = ALL new-patient appointments scheduled in the month (any of 13 IA types, includes cancellations)"])
-        out.append(["  IAs Completed = attended — excludes cancellations and did-not-arrives"])
+        out.append(["  IAs Completed = the Hub value-chain number: attended Initial/Club/PHI/ACL IAs plus any consult (Ultrasound, Injection, Club Consultation, Injury Update, Sports & MSK, Profiling, Lab 60) that opened a new episode of care. The current month can still rise while consult follow-up windows are open."])
+        out.append(["  IA Show-up % = simple attended IAs ÷ IAs Booked (same list for both, so it is NOT affected by the value-chain rule and won't equal IAs Completed ÷ IAs Booked)."])
         out.append(["  Club Completed = Club IA, Club Follow Up, Club Consultation, ACL Initial + Profiling, Sports Massage, Injury Update Testing, Profiling, Lab 60, Programme Initial Testing — completed only"])
         out.append(["  General Pop Completed = Initial Appointment, Review, PHI Initial/Review, Mummy MOT Initial/Review, Pelvic Health, Sports & MSK, Ultrasound, Injection, Shockwave — completed only"])
         out.append(["  Pilates classes excluded by design."])
@@ -3568,6 +3582,20 @@ def write_weekly_dropoff_analysis_tab():
             return datetime.min
     ordered = sorted(weeks.keys(), key=week_date, reverse=True)
 
+    # "IAs performed this week" = the Hub value-chain number (config.VALUE_CHAIN_*,
+    # Martin 2026-12-20) — one bulk pull for every week shown. On failure the
+    # simple counted-IA figure from _performed_counts is used instead.
+    vc_by_monday = {}
+    try:
+        import ia_value_chain as ivc
+        mondays = [week_date(t).replace(tzinfo=LONDON) for t in ordered
+                   if week_date(t) != datetime.min]
+        if mondays:
+            vc_by_monday = {m.date(): v["total"]
+                            for m, v in ivc.weekly_value_chain_ias(mondays).items()}
+    except Exception as e:
+        print(f"  WARN value-chain IA count failed for the analysis tab: {e}")
+
     # One patient-history cache shared by the reactivation lookup and the episode
     # dedup below, so each history is fetched once per run, not twice.
     _weekly_hist_cache = {}
@@ -3680,6 +3708,7 @@ def write_weekly_dropoff_analysis_tab():
                 su = wd.replace(tzinfo=LONDON).astimezone(timezone.utc)
                 eu = (wd.replace(tzinfo=LONDON) + timedelta(days=7)).astimezone(timezone.utc)
                 ias_perf, review_perf = _performed_counts(su, eu)
+                ias_perf = vc_by_monday.get(wd.date(), ias_perf)
             except Exception as e:
                 print(f"  WARN performed-counts failed for {title}: {e}")
         out.append(["CURRENT WEEK — " + title if idx == 0 else title])
@@ -3744,8 +3773,9 @@ def write_weekly_dropoff_analysis_tab():
     out.append(["  Before Session 3 / Before Session 6 = dropped off at session "
                 "1-3 / 4-6 (attended a max of 2 / a max of 5). "
                 "After Session 6 = session 7+."])
-    out.append(["  IAs performed / Review appts completed = attended appointments "
-                "that week (from Cliniko) — the denominators for the drop-offs: "
+    out.append(["  IAs performed = the Hub value-chain number (see the 'Value Chain IAs' tab): "
+                "Initial/Club/PHI/ACL IAs plus any consult that opened a new episode of care. "
+                "Review appts completed = the other attended appointments that week (simple IA list) — "
                 "read IADNRs against IAs performed, and CNAs+DNAs against Review appts."])
 
     ws = write_tab_atomically(sh, "Weekly Drop-off Analysis", out, rows=600, cols=26)

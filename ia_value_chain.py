@@ -87,26 +87,33 @@ def classify(appts, now_utc):
     return out
 
 
-def weekly_value_chain_ias(mondays, now=None):
-    """{monday: {"core", "consults", "pending", "total", "settled"}} for the given
-    Mondays (London midnight). ONE bulk pull covers every week + the look-back."""
+def value_chain_ias_for_ranges(ranges, now=None):
+    """{(start, end): {"core", "consults", "pending", "total", "settled"}} for each
+    (start, end-exclusive) pair of tz-aware datetimes. ONE bulk pull covers every
+    range plus the look-back / follow-up windows."""
     now = now or datetime.now(LONDON)
     now_utc = now.astimezone(timezone.utc)
-    lo = min(mondays).astimezone(timezone.utc) - timedelta(days=config.VALUE_CHAIN_PRIOR_CARE_DAYS)
-    hi = (max(mondays) + timedelta(days=7)).astimezone(timezone.utc) + timedelta(days=config.VALUE_CHAIN_FOLLOWUP_DAYS)
+    lo = min(r[0] for r in ranges).astimezone(timezone.utc) - timedelta(days=config.VALUE_CHAIN_PRIOR_CARE_DAYS)
+    hi = max(r[1] for r in ranges).astimezone(timezone.utc) + timedelta(days=config.VALUE_CHAIN_FOLLOWUP_DAYS)
     hi = min(hi, now_utc + timedelta(days=1))
     rows = classify(_pull(lo, hi), now_utc)
     res = {}
-    for m in mondays:
-        s0 = m.astimezone(timezone.utc)
-        s1 = (m + timedelta(days=7)).astimezone(timezone.utc)
-        inwk = [st for s, st in rows if s0 <= s < s1]
-        core = inwk.count("core")
-        yes = inwk.count("consult_yes")
-        pend = inwk.count("consult_pending")
-        res[m] = {"core": core, "consults": yes, "pending": pend,
+    for r in ranges:
+        s0, s1 = r[0].astimezone(timezone.utc), r[1].astimezone(timezone.utc)
+        inr = [st for s, st in rows if s0 <= s < s1]
+        core = inr.count("core")
+        yes = inr.count("consult_yes")
+        pend = inr.count("consult_pending")
+        res[r] = {"core": core, "consults": yes, "pending": pend,
                   "total": core + yes, "settled": pend == 0}
     return res
+
+
+def weekly_value_chain_ias(mondays, now=None):
+    """{monday: {...}} for the given Mondays (London midnight) — see
+    value_chain_ias_for_ranges."""
+    res = value_chain_ias_for_ranges([(m, m + timedelta(days=7)) for m in mondays], now)
+    return {m: res[(m, m + timedelta(days=7))] for m in mondays}
 
 
 if __name__ == "__main__":
