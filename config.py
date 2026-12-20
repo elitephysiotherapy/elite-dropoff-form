@@ -65,6 +65,43 @@ COUNTED_IA_TYPE_IDS = {
     "2052252638237431051",  # 1. Off Season Profiling
 }
 
+# ⭐ VALUE-CHAIN IA RULE (Martin 2026-12-20) — the number Sinéad types into the
+# Go-To Hub value chain's "No. of IAs Performed". Computed by ia_value_chain.py.
+#   * ALWAYS an IA: Initial Appt, Omagh offer, Club IA, PHI IA, ACL IA.
+#   * CONSULTS count only if they open a NEW episode: no attended care in the
+#     6 weeks before AND an attended review/follow-up (or IA) within 4 weeks after.
+# Supersedes the 19 Dec "consults stay out, full stop" note. COUNTED_IA_TYPE_IDS
+# above is unchanged — it still drives the real-time counts (EOD, diary DMs,
+# bookings), which can't know yet whether a consult will open an episode.
+VALUE_CHAIN_ALWAYS_IA_TYPE_IDS = {
+    "382563815654429852",   # 2. Initial Appointment
+    "2035469725424686828",  # 1. Omagh Initial Assessment Offer
+    "392015278608749674",   # 3. Club Initial Assessment
+    "1558530673046721630",  # 5. Private Health Insurance Initial Assessment
+    "945551547020874765",   # 7. ACL Initial Assessment
+}
+VALUE_CHAIN_CONSULT_TYPE_IDS = {
+    "1396206071189608060",  # Club Consultation
+    "1206575759565526893",  # 3. Ultrasound Assessment
+    "1192928323588592985",  # 1. Injection Therapy
+    "765760828145145406",   # Injury Update Testing 30 mins
+    "765761537334842944",   # Injury Update Testing 60 mins
+    "1521627460095973060",  # 2. Sports & MSK Clinical Consultation
+    "2052252638237431051",  # 1. Off Season Profiling
+    "1031259844406941435",  # 2. ACL Profiling
+    "998334021563847947",   # 3. Back & Hamstring Profiling
+    "998332399567770890",   # 4. Hip & Groin Profiling
+    "2060375878679926354",  # Golf Profiling
+    "1810765504990680283",  # 4. Lab 60 Screening (other CS consult)
+}
+VALUE_CHAIN_EPISODE_OPENER_TYPE_IDS = {   # attended physio care (besides an IA)
+    "382563815511823515",   # 2. Review Appointment
+    "382589431795684515",   # 4. Club Follow Up Appointment
+    "1558531409491006559",  # 6. Private Health Insurance Review
+}
+VALUE_CHAIN_PRIOR_CARE_DAYS = 42    # no attended care this long before the consult
+VALUE_CHAIN_FOLLOWUP_DAYS = 28      # …and care opens within this long after it
+
 # Appointment types that trigger the marketing "after an IA" texts — the NPS
 # survey, the new-patient welcome email and the 72h didn't-rebook nudge
 # (marketing/cliniko.is_initial_appointment). Martin 2026-10-22: every counted

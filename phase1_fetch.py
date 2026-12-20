@@ -2611,11 +2611,21 @@ def write_weekly_snapshot_tab(weeks_back=1):
     existing_react = _read_snapshot_reactivations(sh)
     recompute_labels = {periods[0][2]} if periods else set()
     import reactivations_by_month as rbm
+    import ia_value_chain as ivc
+    # IAs Performed = the Go-To Hub value-chain rule (config.VALUE_CHAIN_*, Martin
+    # 2026-12-20): one bulk pull for every week shown. If it fails, fall back to
+    # the simple counted-IA figure rather than leave the tab stale.
+    try:
+        vc_ias = ivc.weekly_value_chain_ias([p[0] for p in periods])
+    except Exception as e:
+        print(f"  WARN value-chain IA count failed, using simple IA count: {e}")
+        vc_ias = {}
 
     for week_start_local, week_end_local, label in periods:
         start_utc = week_start_local.astimezone(timezone.utc)
         end_utc = week_end_local.astimezone(timezone.utc)
         s = p2.weekly_clinic_stats(start_utc, end_utc)
+        vc = vc_ias.get(week_start_local)
 
         # Reactivations: reuse a settled figure if we have one, else derive it via
         # the canonical engine (the same total the weekly Sinead DM and EOD use).
@@ -2630,7 +2640,7 @@ def write_weekly_snapshot_tab(weeks_back=1):
 
         out.append([
             label,
-            s["ias_performed"],
+            vc["total"] if vc else s["ias_performed"],
             pct(s["ia_rebook_pct"]),
             s["total_appts_seen"],
             s["review_appts"],
@@ -2649,13 +2659,13 @@ def write_weekly_snapshot_tab(weeks_back=1):
 
     out.append([])
     out.append(["Definitions:"])
-    out.append(["  IAs Performed = attended IAs: Initial Appt (incl. Omagh offer), Club IA, ACL IA, PHI IA, Sports & MSK Consult, ACL / Hip & Groin / Back & Hamstring / Off Season Profiling."])
+    out.append(["  IAs Performed = the Hub value-chain number (see the 'Value Chain IAs' tab): attended Initial Appt (incl. Omagh offer), Club IA, ACL IA, PHI IA — PLUS any consult (Ultrasound, Injection, Club Consultation, Injury Update, Sports & MSK Consult, Profiling, Lab 60) that opened a new episode of care (no care in the 6 weeks before, a review/follow-up within 4 weeks after). Recent weeks can still rise while that 4-week window is open."])
     out.append(["  IA Rebook % = of strict-4 IAs performed, how many ATTENDED a follow-up or have an active future booking. A booked 2nd visit later DNA'd or cancelled does NOT count."])
     out.append(["  ⏳ IA Rebook % is PROVISIONAL for recent weeks — it looks high at first because many 2nd visits are booked but then CNA'd/DNA'd before attending. It's recomputed daily and SETTLES (drops) over ~1-2 weeks, so review the settled figure for a week once it's ~2 weeks old."])
-    out.append(["  Review Appts = Total Appts Seen − IAs Performed (the denominator for DNA/CNA rates)."])
+    out.append(["  Review Appts = Total Appts Seen − attended IA-list appointments (Initial/Club/ACL/PHI IA, Sports & MSK Consult, Profilings) — the denominator for DNA/CNA rates. Deliberately NOT changed by the value-chain rule, so these rates don't shift."])
     out.append(["  DNA % / CNA % = non-IA no-shows / cancellations, as % of Review Appts."])
     out.append(["  DNA+CNA % = combined rate (target <10%)."])
-    out.append(["  CNA/DNA 1st % = (IACNA + IADNA) / IAs Performed = pre-IA drop-off rate (target <2%)."])
+    out.append(["  CNA/DNA 1st % = (IACNA + IADNA) / attended IA-list appointments = pre-IA drop-off rate (target <2%)."])
     out.append(["  Clinic Rebook % = of unique patients seen this week, % with any future booking in the diary."])
     out.append(["  Utilization % = appointment hours delivered (incl. group sessions; DNAs excluded from Dec 2026) ÷ hours the physios were AVAILABLE that week (roster-derived; from 1 Dec 2026 = 6.5 h per available working day per physio, leave/stat day removes 6.5 h; earlier weeks on the old basis)."])
     out.append(["  Reactivations = drop-off patients (cancelled / no-showed / attended an IA and booked nothing, leaving no future appointment) who then rebooked, regaining a future appointment. Counted once, in the week they rebooked. Same canonical engine as the weekly Sinead DM and the EOD number."])
@@ -2664,6 +2674,36 @@ def write_weekly_snapshot_tab(weeks_back=1):
     # read the settled Reactivations we're carrying forward).
     ws = write_tab_atomically(sh, "Weekly Snapshot", out, rows=200, cols=16)
     return ws
+
+
+def write_value_chain_ias_tab(weeks_back=12):
+    """'Value Chain IAs' tab — the weekly number Sinéad types into the Go-To Hub
+    value chain ("No. of IAs Performed"). Rule: config.VALUE_CHAIN_* / ia_value_chain.py."""
+    import ia_value_chain as ivc
+    now = datetime.now(LONDON)
+    mondays = ivc.completed_week_mondays(weeks_back, now)
+    res = ivc.weekly_value_chain_ias(mondays, now)
+    out = [["Value Chain IAs — the number for the Go-To Hub value chain"],
+           [f"Last updated: {now.strftime('%Y-%m-%d %H:%M')}  |  type the 'IAs for Value Chain' number into the Hub row dated in the 'Hub row date' column"],
+           [],
+           ["W/C (Mon–Sun)", "Hub row date", "IAs for Value Chain", "Core IAs", "Consults that opened an episode", "Consults still waiting", "Status"]]
+    for m in mondays:
+        v = res[m]
+        out.append([f"W/C {m.strftime('%d %b %Y')}", (m + timedelta(days=7)).strftime("%d-%m-%Y"),
+                    v["total"], v["core"], v["consults"], v["pending"],
+                    "Final" if v["settled"] else "Provisional — may rise"])
+    out += [[],
+            ["Definitions:"],
+            ["  Core IAs = attended Initial Appointment (incl. Omagh offer), Club IA, PHI IA, ACL IA. Always count."],
+            ["  Consults = Club Consultation, Ultrasound, Injection Therapy, Injury Update Testing, Sports & MSK Consult, Profilings, Lab 60. Count ONLY if they open a new episode of care:"],
+            ["     - the patient had no attended appointment (review/follow-up/IA) in the 6 weeks BEFORE the consult, AND"],
+            ["     - an attended review/follow-up (or IA) happens within 4 weeks AFTER it. One IA per episode (a second consult in the same episode is not counted again)."],
+            ["  Consults still waiting = consults whose 4-week window hasn't closed and no follow-up has happened yet. If one does follow up, it is added to that week's total — so a Provisional week can only go UP."],
+            ["  Tip: for the cleanest number, enter a week once it is ≥4 weeks old (Final); otherwise enter the current figure and let it be corrected later if it rises."],
+            ["  Hub row date = the Monday after the week (the Hub's 'Last 7 Days' row is dated the Monday following)."]]
+    sh = open_spreadsheet()
+    write_tab_atomically(sh, "Value Chain IAs", out, rows=60, cols=8)
+    print(f"  Value Chain IAs: {len(mondays)} weeks written")
 
 
 def write_weekly_team_stats_tab(weeks_back=4):
@@ -4173,6 +4213,7 @@ def main():
             ("Bookings Funnel", lambda: __import__("funnel").write_funnel_tab(), None),
             ("Monthly Summary", write_monthly_summary_tab, "Monthly Summary"),
             ("Weekly Snapshot", lambda: write_weekly_snapshot_tab(weeks_back=4), "Weekly Snapshot"),
+            ("Value Chain IAs", lambda: write_value_chain_ias_tab(weeks_back=12), "Value Chain IAs"),
             ("Weekly Team Stats", lambda: write_weekly_team_stats_tab(weeks_back=4), "Weekly Team Stats"),
             ("Performance Dashboard", write_performance_dashboard_tab, "Performance Dashboard"),
             ("Weekly Drop-off Analysis", write_weekly_dropoff_analysis_tab, "Weekly Drop-off Analysis"),
